@@ -68,6 +68,24 @@ describe('buildCharacterReference', () => {
     expect(rejected).toBe('');
   });
 
+  it('falls back to this_chid when characterId is null', async () => {
+    const result = await buildCharacterReference(
+      context({
+        characterId: null,
+        this_chid: 0,
+        characters: [
+          {
+            name: 'Elena',
+            description: 'A traveler',
+            avatar: 'elena.png',
+          },
+        ],
+      })
+    );
+
+    expect(result).toContain('## Elena');
+  });
+
   it('uses the chat scenario override for a single character', async () => {
     const result = await buildCharacterReference(
       context({

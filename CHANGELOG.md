@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Clear Chat Images Identity** - Clearing no longer treats a missing `characterId` as "same character" when another character's chat file has the same name (`this_chid` and the character avatar are used). A character-list refresh that only changes the character's list index no longer aborts the clear before the save. Reloading the chat mid-clear, which reparses messages into new objects that still contain the images, is no longer reported as a successful clear and is not saved over the reloaded chat.
+
 - **Clear Chat Images Robustness** - Fixed marker URLs being normalized a second time during clearing, which could abort the clear (literal `%` in a stored path) or leave a stale registry link that reconciliation would restore; image counts now treat only `swipes[swipe_id]` as the active mirror, so identical-text non-active swipes are counted instead of underreported; clearing now aborts rendering if the user switches chats mid-operation instead of emitting edit events and saving against the newly opened chat.
 
 - **Independent API Chat Switching** - Scoped pending Independent API prompt generation by chat so slow prompt requests no longer block manual or automatic retries for the same message index after switching chats.

@@ -479,6 +479,258 @@ describe('clearAllGeneratedImages', () => {
     expect(saveMetadata).toHaveBeenCalledTimes(1);
   });
 
+  it('aborts when another character with the same chat filename is opened', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      // characterId is missing; this_chid is the fallback selector.
+      // Metadata is intentionally the same object: a filename match plus
+      // an absent characterId must not hide the this_chid change.
+      characterId: null,
+      this_chid: 0,
+      characters: [{avatar: 'alice.png'}, {avatar: 'bob.png'}],
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      context.this_chid = 1;
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toBeNull();
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(1);
+    expect(saveMetadata).not.toHaveBeenCalled();
+  });
+
+  it('keeps clearing when characterId is missing but this_chid stays the same', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      characterId: null,
+      this_chid: 0,
+      characters: [{avatar: 'alice.png'}],
+    } as unknown as SillyTavernContext;
+    // Same character. updateChatMetadata replaces the metadata object and
+    // must not abort once this_chid resolves the avatar.
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      context.chatMetadata = {auto_illustrator: {promptRegistry: registry}};
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toEqual({removedImages: 2, affectedMessages: 2});
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(2);
+    expect(saveMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat a missing character id as unchanged when metadata is replaced', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      context.chatMetadata = {};
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toBeNull();
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(1);
+    expect(saveMetadata).not.toHaveBeenCalled();
+  });
+
+  it('keeps clearing when the character list index changes but the avatar does not', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const alice = {avatar: 'alice.png'};
+    const bob = {avatar: 'bob.png'};
+    const characters = [alice, bob];
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      characterId: 0,
+      characters,
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      characters.splice(0, characters.length, bob, alice);
+      context.characterId = '1';
+      context.chatMetadata = {auto_illustrator: {promptRegistry: registry}};
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toEqual({removedImages: 2, affectedMessages: 2});
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(2);
+    expect(renderMessageUpdate).toHaveBeenNthCalledWith(1, 0, {skipSave: true});
+    expect(renderMessageUpdate).toHaveBeenNthCalledWith(2, 1, {skipSave: true});
+    expect(saveMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a numeric character id and its string form as the same selection', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [{mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false}];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      characterId: 0,
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      context.characterId = '0';
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toEqual({removedImages: 1, affectedMessages: 1});
+    expect(saveMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps clearing a group chat when a member peek changes the character index', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'group-main',
+      groupId: 'group-1',
+      characterId: null,
+      characters: [{avatar: 'alice.png'}, {avatar: 'bob.png'}],
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      context.characterId = 1;
+      context.chatMetadata = {auto_illustrator: {promptRegistry: registry}};
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toEqual({removedImages: 2, affectedMessages: 2});
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(2);
+    expect(saveMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts when reloaded messages still contain images', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [{mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false}];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      characterId: '0',
+      characters: [{avatar: 'alice.png'}],
+    } as unknown as SillyTavernContext;
+    // reloadCurrentChat keeps the chat id and character, replaces metadata,
+    // and reparses every message. The new objects still contain the images.
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      messages.splice(0, messages.length, {
+        mes: `A. ${MARKER}\n${GENERATED_IMG}`,
+        is_user: false,
+      });
+      context.chatMetadata = {auto_illustrator: {promptRegistry: registry}};
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toBeNull();
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(1);
+    expect(saveMetadata).not.toHaveBeenCalled();
+    expect(messages[0].mes).toContain('auto-illustrator-img');
+  });
+
+  it('does not skip a reparsed chat as if its messages were deleted', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      characterId: '0',
+      characters: [{avatar: 'alice.png'}],
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      messages.splice(
+        0,
+        messages.length,
+        {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+        {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false}
+      );
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toBeNull();
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(1);
+    expect(saveMetadata).not.toHaveBeenCalled();
+  });
+
+  it('saves when every cleared message is deleted and no images remain', async () => {
+    const registry = createRegistry('/user/images/test img.png', 'p1');
+    vi.mocked(getRegistry).mockReturnValue(registry);
+    const messages = [
+      {mes: `A. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+      {mes: `B. ${MARKER}\n${GENERATED_IMG}`, is_user: false},
+    ];
+    const context = {
+      chat: messages,
+      chatMetadata: {auto_illustrator: {promptRegistry: registry}},
+      chatId: 'Main',
+      characterId: '0',
+      characters: [{avatar: 'alice.png'}],
+    } as unknown as SillyTavernContext;
+    vi.mocked(renderMessageUpdate).mockImplementationOnce(async () => {
+      messages.splice(0, messages.length);
+    });
+    mockSillyTavern.getContext = vi.fn().mockReturnValue(context);
+
+    const result = await clearAllGeneratedImages();
+
+    expect(result).toEqual({removedImages: 2, affectedMessages: 2});
+    expect(renderMessageUpdate).toHaveBeenCalledTimes(1);
+    expect(saveMetadata).toHaveBeenCalledTimes(1);
+  });
+
   it('returns zeros without rendering when the chat has no generated images', async () => {
     vi.mocked(getRegistry).mockReturnValue(createRegistry('/x.png', 'p9'));
     const context = {

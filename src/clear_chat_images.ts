@@ -17,6 +17,7 @@ import {normalizeImageUrl} from './image_utils';
 import {htmlDecode} from './utils/dom_utils';
 import {renderMessageUpdate} from './utils/message_renderer';
 import {saveMetadata} from './metadata';
+import {activeSoloCharacter} from './character_reference';
 
 const logger = createLogger('ClearChatImages');
 
@@ -199,10 +200,12 @@ export async function clearAllGeneratedImages(): Promise<ClearChatImagesResult |
   // save against the newly opened chat while the cleared chat stays unsaved.
   // SillyTavern reuses the same chat array when switching chats and replaces
   // its contents in place (chat.splice(0, chat.length, ...)), so compare the
-  // chat identity (chat id/character/group) rather than message object
-  // references; same-chat edits (insert/delete/move) shift message objects
-  // without changing which chat is open.
+  // chat identity rather than message object references. Same-chat edits
+  // (insert/delete/move) shift message objects without changing which chat
+  // is open. reloadCurrentChat also keeps the identity but reparses every
+  // message into a new object; those still contain the images.
   const clearedChat = getChatIdentity(context);
+  const originalMessages = context.chat.slice();
   const clearedMessages = affectedMessageIds.map(
     messageId => context.chat[messageId]
   );
@@ -221,6 +224,12 @@ export async function clearAllGeneratedImages(): Promise<ClearChatImagesResult |
     // Same-chat edits (insert/delete/move) may have shifted this message.
     const messageId = currentContext.chat.indexOf(message);
     if (messageId === -1) {
+      if (replacedWithUnclearedImages(originalMessages, currentContext)) {
+        logger.warn(
+          'Chat contents were replaced during clear; aborted to avoid saving uncleared messages'
+        );
+        return null;
+      }
       // The message was deleted during the clear; nothing to re-render.
       continue;
     }
@@ -235,6 +244,12 @@ export async function clearAllGeneratedImages(): Promise<ClearChatImagesResult |
   ) {
     logger.warn(
       'Chat switched during clear; aborted saving to avoid modifying the wrong chat'
+    );
+    return null;
+  }
+  if (replacedWithUnclearedImages(originalMessages, finalContext)) {
+    logger.warn(
+      'Chat contents were replaced during clear; aborted to avoid saving uncleared messages'
     );
     return null;
   }
@@ -255,47 +270,142 @@ interface ChatIdentity {
   chat: unknown[];
   chatMetadata: unknown;
   chatId: string | undefined;
-  characterId: number | string | null | undefined;
-  groupId: string | null | undefined;
+  /** Avatar filename when the character list can resolve it. */
+  characterAvatar: string | undefined;
+  /**
+   * characterId, or this_chid when characterId is missing.
+   * A list index, not a stable id. Undefined for group chats.
+   */
+  characterId: string | undefined;
+  groupId: string | undefined;
 }
 
 /**
  * Captures the identity of the currently open chat. SillyTavern reuses the
  * same chat array across chat switches (replacing contents in place), so the
- * array reference alone is not sufficient; chat metadata, chat id, character
- * id, and group id change when the open chat changes.
+ * array reference alone is not sufficient.
+ * @param context - SillyTavern context for the open chat
+ * @returns The fields that distinguish this chat from another open chat
  */
 function getChatIdentity(context: SillyTavernContext): ChatIdentity {
+  const character = activeSoloCharacter(context);
   return {
     chat: context.chat,
     chatMetadata: context.chatMetadata,
-    chatId: context.chatId ?? context.getCurrentChatId?.(),
-    characterId: context.characterId,
-    groupId: context.groupId,
+    chatId: readChatId(context),
+    characterAvatar: character.avatar,
+    characterId: character.id,
+    groupId: readGroupId(context.groupId),
   };
 }
 
+function readChatId(context: SillyTavernContext): string | undefined {
+  const value = context.chatId ?? context.getCurrentChatId?.();
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+function readGroupId(groupId: string | null | undefined): string | undefined {
+  if (typeof groupId !== 'string' || groupId === '') {
+    return undefined;
+  }
+  return groupId;
+}
+
+/**
+ * True when both snapshots are the same open chat.
+ * A chat filename is not unique across characters. The character's avatar
+ * is stable when the character list is reordered; the list index is not.
+ * Group chats are identified by group id, so a member peek does not count
+ * as a switch. When no character can be resolved, metadata identity still
+ * changes on chat open and must not be ignored.
+ * @param a - Chat captured when clearing started
+ * @param b - Chat open at a later check
+ * @returns Whether clearing may still render and save
+ */
 function isSameChat(a: ChatIdentity, b: ChatIdentity): boolean {
-  if (a.chat !== b.chat) {
+  if (a.chat !== b.chat || a.groupId !== b.groupId) {
     return false;
   }
-  if (a.chatId !== undefined || b.chatId !== undefined) {
-    // Prefer the chat id/character/group identity: SillyTavern exposes these
-    // on every context and they survive same-chat metadata updates that
-    // reassign chat_metadata (updateChatMetadata replaces the object).
-    return (
-      a.chatId === b.chatId &&
-      a.characterId === b.characterId &&
-      a.groupId === b.groupId
-    );
+
+  const chatIdKnown = a.chatId !== undefined || b.chatId !== undefined;
+  if (chatIdKnown && a.chatId !== b.chatId) {
+    return false;
   }
-  // Older SillyTavern without a chat id: fall back to metadata identity
-  // (replaced on chat switches).
-  return (
-    a.chatMetadata === b.chatMetadata &&
-    a.characterId === b.characterId &&
-    a.groupId === b.groupId
+  if (!charactersCompatible(a, b)) {
+    return false;
+  }
+  // updateChatMetadata replaces the metadata object during same-chat edits.
+  // That replacement is safe to ignore once the chat file and character
+  // (or group) are known. A solo chat with no character id is not known:
+  // the filename is shared, and an absent id must not count as unchanged.
+  if (chatIdKnown && characterIdentityResolved(a, b)) {
+    return true;
+  }
+  return a.chatMetadata === b.chatMetadata;
+}
+
+/**
+ * True when the character (or group) did not change.
+ * Index-only differences with the same metadata object are list reorders.
+ * A different avatar, or a new metadata object alongside a new index, is
+ * another character.
+ * @param a - Chat captured when clearing started
+ * @param b - Chat open at a later check
+ * @returns Whether the same character or group is still open
+ */
+function charactersCompatible(a: ChatIdentity, b: ChatIdentity): boolean {
+  if (a.groupId !== undefined) {
+    return true;
+  }
+  if (a.characterAvatar !== undefined || b.characterAvatar !== undefined) {
+    return a.characterAvatar === b.characterAvatar;
+  }
+  if (a.characterId === b.characterId) {
+    return true;
+  }
+  return a.chatMetadata === b.chatMetadata;
+}
+
+/**
+ * True when the chat file is tied to a known group or character.
+ * Both-absent character ids are not a match; callers fall back to metadata.
+ * @param a - Chat captured when clearing started
+ * @param b - Chat open at a later check
+ * @returns Whether character or group identity is known
+ */
+function characterIdentityResolved(a: ChatIdentity, b: ChatIdentity): boolean {
+  if (a.groupId !== undefined) {
+    return true;
+  }
+  if (
+    a.characterAvatar !== undefined &&
+    a.characterAvatar === b.characterAvatar
+  ) {
+    return true;
+  }
+  return a.characterId !== undefined && a.characterId === b.characterId;
+}
+
+/**
+ * True when none of the pre-clear message objects remain and the chat still
+ * contains generated images. reloadCurrentChat reparses messages in place;
+ * a deletion removes objects and does not leave those images behind.
+ * @param originalMessages - Message objects captured before rendering
+ * @param context - Context open at the check
+ * @returns Whether the chat was replaced with uncleared messages
+ */
+function replacedWithUnclearedImages(
+  originalMessages: readonly unknown[],
+  context: SillyTavernContext
+): boolean {
+  if (originalMessages.length === 0) {
+    return false;
+  }
+  const live = new Set(context.chat);
+  const anyOriginalRemains = originalMessages.some(message =>
+    live.has(message)
   );
+  return !anyOriginalRemains && chatHasGeneratedContent(context);
 }
 
 /**
