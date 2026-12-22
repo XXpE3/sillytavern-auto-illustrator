@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Clear Chat Images Button** - New eraser button in the chat input bar that removes all AI-generated images (including failed placeholders) from the current chat in one click. Prompt tags are preserved so images can be regenerated later; image links in the prompt registry are unlinked — including URLs carried by orphaned idempotency markers — so reconciliation does not restore deleted images on next chat load. Every swipe variant is cleared, and clearing is refused with a warning while generation is in progress, before the confirmation dialog is shown.
-
 - **Independent API Character Cards** - Independent API prompt generation now sends the active character card (or each enabled member's card in group chats) and the user persona with the prompt request. Character-specific NovelAI tags can live in the character description; when present, the instructions tell the model to copy those tags verbatim instead of adding new appearance descriptions.
 
 - **LLM Model ID for Auto Illustrator** - Users can now specify a model ID for Auto Illustrator's separate Independent API prompt generation and Update Prompt calls while leaving it blank to keep using SillyTavern's current model.
@@ -22,8 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **LLM Prompt Generation Status Panel** - Independent API prompt generation now shows a floating status panel (bottom-right) during the LLM request: stage progress, elapsed time, model, and live streaming output. API/network failures keep the panel open with the failing stage and the error message; when a stream completes with no output, one automatic non-streaming retry runs to surface errors swallowed mid-stream. Refusals and unusable output keep the panel open as a warning with the raw LLM output. Successful runs are dismissed after 8 seconds. Switching chats or stopping generation aborts the in-flight request and clears the panel.
 
 ### Fixed
-
-- **Clear Chat Images Robustness** - Fixed marker URLs being normalized a second time during clearing, which could abort the clear (literal `%` in a stored path) or leave a stale registry link that reconciliation would restore; image counts now treat only `swipes[swipe_id]` as the active mirror, so identical-text non-active swipes are counted instead of underreported; clearing now aborts rendering if the user switches chats mid-operation instead of emitting edit events and saving against the newly opened chat.
 
 - **Independent API Chat Switching** - Scoped pending Independent API prompt generation by chat so slow prompt requests no longer block manual or automatic retries for the same message index after switching chats.
 

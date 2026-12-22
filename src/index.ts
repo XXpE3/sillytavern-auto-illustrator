@@ -18,7 +18,6 @@ import {
 } from './message_handler';
 import {addImageClickHandlers} from './manual_generation';
 import {addIndependentApiManualTriggerButtons} from './manual_independent_trigger';
-import {updateClearChatImagesButton} from './clear_chat_images';
 import {
   loadSettings,
   saveSettings,
@@ -320,9 +319,6 @@ function updateUI(): void {
 
   // Update validation status
   updateValidationStatus();
-
-  // Sync chat-bar clear-images button with current settings
-  updateClearChatImagesButton(settings);
 }
 
 /**
@@ -850,7 +846,6 @@ function handleSettingsChange(): void {
   // Update validation status after settings change
   updateValidationStatus();
   addIndependentApiManualTriggerButtons(settings);
-  updateClearChatImagesButton(settings);
 
   // Notify user if enable state or widget visibility changed
   if (
