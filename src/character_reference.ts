@@ -222,6 +222,19 @@ function characterAt(
 }
 
 /**
+ * Reads the selected character's id.
+ * `characterId` wins when it is set. Older contexts only provide `this_chid`.
+ * @param context - SillyTavern context
+ * @returns The raw id, or undefined when no character is selected
+ */
+function readRawCharacterId(context: SillyTavernContext): unknown {
+  if (context.characterId !== undefined && context.characterId !== null) {
+    return context.characterId;
+  }
+  return context.this_chid;
+}
+
+/**
  * Resolves the single active character.
  * @param context - SillyTavern context
  * @returns The active character, or undefined when no character is selected
@@ -229,12 +242,32 @@ function characterAt(
 function soloCharacter(
   context: SillyTavernContext
 ): CharacterRecord | undefined {
-  const characters = context.characters ?? [];
-  const rawId =
-    context.characterId !== undefined && context.characterId !== null
-      ? context.characterId
-      : context.this_chid;
-  return characterAt(characters, rawId);
+  return characterAt(context.characters ?? [], readRawCharacterId(context));
+}
+
+export interface ActiveSoloCharacter {
+  /** List index SillyTavern is using. Changes when the character list reorders. */
+  id: string | undefined;
+  /** Avatar filename. Stable across character-list refreshes. */
+  avatar: string | undefined;
+}
+
+/**
+ * Identity of the selected solo character.
+ * Group chats and an empty selection leave both fields undefined.
+ * The avatar filename stays put when the character list is reordered;
+ * the id is only that character's current list index.
+ * @param context - SillyTavern context
+ * @returns The index and avatar, or both undefined when no character is selected
+ */
+export function activeSoloCharacter(
+  context: SillyTavernContext
+): ActiveSoloCharacter {
+  const raw = readRawCharacterId(context);
+  const id =
+    raw === undefined || raw === null || raw === '' ? undefined : String(raw);
+  const avatar = readText(characterAt(context.characters ?? [], raw)?.avatar);
+  return {id, avatar: avatar || undefined};
 }
 
 /**
